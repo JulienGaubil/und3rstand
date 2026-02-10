@@ -1,0 +1,7 @@
+torch==2.9.1
+torchvision==0.24.1
+
+jaxtyping==0.3.4
+loguru==0.7.3
+hydra-core==1.3.2
+wandb==0.23.1

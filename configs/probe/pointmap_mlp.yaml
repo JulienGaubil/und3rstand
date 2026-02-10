@@ -1,0 +1,3 @@
+_target_: src.models.probes.PointmapProbes
+hidden_dim: 512
+has_conf: True

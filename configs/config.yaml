@@ -1,0 +1,18 @@
+system:
+  random_seed: 8
+  num_gpus: 1
+  port: 12355
+  num_workers: 8
+wandb:
+  entity: null # wandb account name / organization name [fixme]
+  project: und3rstand # wandb project name
+  mode: online # set wandb logging to online, offline or dryrun
+note: ""
+batch_size: 8
+output_dir: null
+defaults:
+  - optimizer: ten_epoch
+  - backbone: mast3r
+  - dataset: habitat_pointmap
+  - probe: pointmap_mlp
+  - _self_

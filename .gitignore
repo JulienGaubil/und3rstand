@@ -1,0 +1,11 @@
+wandb/
+data/
+outputs/
+pointmap_exps/
+
+# Byte-compiled / optimized / DLL files
+__pycache__/
+
+.vscode/
+
+*.log

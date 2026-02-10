@@ -1,0 +1,4 @@
+[submodule "thirdp/mast3r"]
+	path = thirdp/mast3r
+	url = https://github.com/naver/mast3r
+	ignore = dirty
