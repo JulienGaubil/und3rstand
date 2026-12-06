@@ -1,3 +1,4 @@
-_target_: src.models.probes.PointmapProbes
+_target_: src.probes.probes.PointmapProbes
 hidden_dim: 512
 has_conf: True
+num_layers_probe: 5 # 1 for a linear probe

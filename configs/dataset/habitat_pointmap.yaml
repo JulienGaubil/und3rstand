@@ -1,3 +1,4 @@
 _target_: src.datasets.habitat.habitat_builder
 ROOT: 'data/habitat'
-resolution: 224
+resolution: 512
+num_views: 2

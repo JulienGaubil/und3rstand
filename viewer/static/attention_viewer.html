@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Attention Viewer</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600&display=swap');
+
+        :root {
+            --bg-dark: #0a0a0f;
+            --bg-panel: rgba(18, 18, 28, 0.92);
+            --border-color: rgba(100, 120, 255, 0.15);
+            --accent-primary: #6366f1;
+            --accent-secondary: #22d3ee;
+            --text-primary: #e4e4e7;
+            --text-secondary: #a1a1aa;
+            --text-muted: #71717a;
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'JetBrains Mono', monospace;
+            color: var(--text-primary);
+            background: var(--bg-dark);
+            overflow: hidden;
+        }
+
+        #canvas-container {
+            position: fixed;
+            inset: 0;
+            background: linear-gradient(135deg, #0a0a0f 0%, #12121c 50%, #0f0f18 100%);
+            z-index: 0;
+        }
+
+        #canvas-container::before {
+            content: '';
+            position: absolute;
+            inset: 0;
+            background-image:
+                linear-gradient(rgba(100, 120, 255, 0.03) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(100, 120, 255, 0.03) 1px, transparent 1px);
+            background-size: 50px 50px;
+            pointer-events: none;
+        }
+
+        #top-actions {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            z-index: 130;
+            display: flex;
+            gap: 10px;
+        }
+
+        .top-action-btn {
+            padding: 10px 14px;
+            min-width: 132px;
+            border-radius: 10px;
+            font-size: 11px;
+            letter-spacing: 0.2px;
+            background: rgba(18, 18, 28, 0.9);
+            color: var(--text-primary);
+            border: 1px solid rgba(100, 120, 255, 0.22);
+            backdrop-filter: blur(18px);
+            cursor: pointer;
+        }
+        .top-action-btn.danger {
+            background: rgba(124, 22, 22, 0.5);
+            border-color: rgba(239, 68, 68, 0.6);
+        }
+        .top-action-btn.danger:hover {
+            background: rgba(151, 28, 28, 0.6);
+            border-color: rgba(248, 113, 113, 0.85);
+        }
+
+        #controls {
+            position: fixed;
+            top: 20px;
+            left: 20px;
+            z-index: 100;
+            width: 340px;
+            max-height: calc(100vh - 40px);
+            overflow-y: auto;
+            background: var(--bg-panel);
+            border: 1px solid var(--border-color);
+            border-radius: 16px;
+            padding: 24px;
+            backdrop-filter: blur(20px);
+            box-shadow: 0 4px 30px rgba(0, 0, 0, 0.4), 0 0 60px rgba(99, 102, 241, 0.05);
+            transition: transform 0.25s ease, opacity 0.25s ease;
+        }
+
+        #controls.collapsed {
+            transform: translateX(calc(-100% - 40px));
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        #controls::-webkit-scrollbar { width: 8px; }
+        #controls::-webkit-scrollbar-track { background: rgba(255, 255, 255, 0.03); border-radius: 4px; }
+        #controls::-webkit-scrollbar-thumb { background: rgba(99, 102, 241, 0.28); border-radius: 4px; }
+
+        .panel-header {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 20px;
+            padding-bottom: 16px;
+            border-bottom: 1px solid var(--border-color);
+        }
+
+        .panel-header h1 {
+            font-family: 'Space Grotesk', sans-serif;
+            font-size: 18px;
+            font-weight: 600;
+            background: linear-gradient(135deg, var(--accent-primary), var(--accent-secondary));
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: var(--accent-secondary);
+            box-shadow: 0 0 10px var(--accent-secondary);
+        }
+
+        .control-section { margin-bottom: 18px; }
+        .control-section:last-child { margin-bottom: 0; }
+
+        .section-label {
+            font-size: 10px;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 1.5px;
+            color: var(--text-muted);
+            margin-bottom: 10px;
+        }
+
+        .row { margin-bottom: 10px; }
+        .row:last-child { margin-bottom: 0; }
+        .button-row {
+            display: flex;
+            gap: 8px;
+            align-items: stretch;
+        }
+        .button-row button.nav-btn {
+            width: 44px;
+            min-width: 44px;
+            padding: 10px 0;
+            font-weight: 700;
+        }
+        .custom-dropdown {
+            position: relative;
+            flex: 1;
+        }
+        .dropdown-button {
+            width: 100%;
+            text-align: left;
+            padding-right: 32px;
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%2322d3ee' d='M6 9L1 4h10z'/%3E%3C/svg%3E");
+            background-repeat: no-repeat;
+            background-position: right 10px center;
+        }
+        .custom-dropdown-menu {
+            position: absolute;
+            top: calc(100% + 4px);
+            left: 0;
+            right: 0;
+            max-height: 260px;
+            overflow-y: auto;
+            border: 1px solid rgba(99, 102, 241, 0.2);
+            border-radius: 8px;
+            background: var(--bg-panel);
+            backdrop-filter: blur(20px);
+            display: none;
+            z-index: 1000;
+        }
+        .custom-dropdown-menu.open { display: block; }
+        .custom-dropdown-item {
+            padding: 10px 12px;
+            border-bottom: 1px solid rgba(99, 102, 241, 0.12);
+            cursor: pointer;
+            color: var(--text-primary);
+            font-size: 12px;
+        }
+        .custom-dropdown-item:last-child { border-bottom: none; }
+        .custom-dropdown-item:hover { background: rgba(99, 102, 241, 0.14); }
+        .custom-dropdown-item.selected { background: rgba(99, 102, 241, 0.2); color: var(--accent-secondary); }
+
+        label {
+            display: block;
+            color: var(--text-secondary);
+            font-size: 12px;
+            margin-bottom: 4px;
+        }
+
+        select, button {
+            width: 100%;
+            background: rgba(99, 102, 241, 0.08);
+            color: var(--text-primary);
+            border: 1px solid rgba(99, 102, 241, 0.2);
+            border-radius: 8px;
+            padding: 10px 12px;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 12px;
+        }
+
+        button { cursor: pointer; }
+        button:hover { border-color: var(--accent-primary); background: rgba(99, 102, 241, 0.14); }
+        button.active {
+            background: rgba(99, 102, 241, 0.25);
+            border-color: var(--accent-primary);
+            color: var(--accent-secondary);
+        }
+
+        #workspace {
+            position: fixed;
+            left: 380px;
+            right: 20px;
+            top: 20px;
+            bottom: 20px;
+            z-index: 20;
+        }
+        #workspace.expanded { left: 20px; }
+
+        .main {
+            display: grid;
+            grid-template-columns: 0.7fr 1.3fr;
+            gap: 12px;
+            height: 100%;
+        }
+        .main.expanded { grid-template-columns: 0.45fr 1.55fr; }
+        .card {
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            background: var(--bg-panel);
+            padding: 12px;
+            backdrop-filter: blur(20px);
+            display: flex;
+            flex-direction: column;
+            min-height: 0;
+        }
+        .title {
+            font-size: 13px;
+            color: var(--text-secondary);
+            margin-bottom: 8px;
+        }
+        canvas {
+            width: 100%;
+            flex: 1;
+            min-height: 0;
+            display: block;
+            border: 1px solid var(--border-color);
+            border-radius: 6px;
+            image-rendering: pixelated;
+        }
+        .small {
+            font-size: 12px;
+            color: var(--text-secondary);
+            line-height: 1.4;
+        }
+        .viz-mode-row {
+            display: flex;
+            gap: 8px;
+            align-items: center;
+        }
+        .viz-mode-row button {
+            flex: 0 0 90px;
+        }
+        #head-wrap-inline {
+            flex: 1;
+            min-width: 120px;
+        }
+        .status {
+            font-size: 12px;
+            color: var(--text-muted);
+            margin-top: 8px;
+        }
+    </style>
+</head>
+<body>
+<div id="canvas-container"></div>
+
+<div id="top-actions">
+    <button id="btn-toggle-commands" class="top-action-btn">Hide Commands</button>
+    <button id="btn-quit-top" class="top-action-btn danger">Quit Viewer</button>
+</div>
+
+<aside id="controls">
+    <div class="panel-header">
+        <span id="status-dot" class="status-dot"></span>
+        <h1 id="viewer-title">Attention Viewer</h1>
+    </div>
+
+    <div class="control-section">
+        <div class="section-label">Selection</div>
+        <div class="row">
+            <label>Layer</label>
+            <div class="button-row">
+                <button id="btn-layer-prev" class="nav-btn">←</button>
+                <div class="custom-dropdown">
+                    <button id="layer-select" class="dropdown-button">Layer 0</button>
+                    <div id="layer-dropdown-menu" class="custom-dropdown-menu"></div>
+                </div>
+                <button id="btn-layer-next" class="nav-btn">→</button>
+            </div>
+        </div>
+        <div class="row" id="batch-section">
+            <label>Instance</label>
+            <div class="button-row">
+                <button id="btn-batch-prev" class="nav-btn">←</button>
+                <div class="custom-dropdown">
+                    <button id="batch-select" class="dropdown-button">Instance 0</button>
+                    <div id="batch-dropdown-menu" class="custom-dropdown-menu"></div>
+                </div>
+                <button id="btn-batch-next" class="nav-btn">→</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="control-section">
+        <div class="section-label">View Mapping</div>
+        <div class="row">
+            <label for="src-view">Query view</label>
+            <select id="src-view"></select>
+        </div>
+        <div class="row">
+            <label for="tgt-view">Target view</label>
+            <select id="tgt-view"></select>
+        </div>
+    </div>
+
+    <div class="control-section">
+        <div class="section-label">Target Visualization</div>
+        <div class="row">
+            <label>Visualization</label>
+            <div class="viz-mode-row">
+                <button id="btn-vis-head" type="button" class="active">Head</button>
+                <button id="btn-vis-grid" type="button">Grid</button>
+                <div id="head-wrap-inline">
+                    <select id="head"></select>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="control-section">
+        <div class="section-label">Query</div>
+        <div class="small" id="query-info">Query patch: (0, 0)</div>
+        <div class="status" id="status">Connecting...</div>
+    </div>
+</aside>
+
+<div id="workspace">
+    <main class="main">
+        <section class="card">
+            <div class="title">Query Image(s) (click patch)</div>
+            <canvas id="query-canvas" width="384" height="384"></canvas>
+        </section>
+        <section class="card">
+            <div class="title">Target Image(s) + Attention Heatmap</div>
+            <canvas id="target-canvas" width="768" height="768"></canvas>
+        </section>
+    </main>
+</div>
+<script>
+    const viewerTitle = new URLSearchParams(window.location.search).get("title");
+    if (viewerTitle) {
+        document.title = `${viewerTitle} — Attention Viewer`;
+        document.getElementById("viewer-title").textContent = viewerTitle;
+    }
+</script>
+<script type="module" src="/static/attention_viewer.js"></script>
+</body>
+</html>

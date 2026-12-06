@@ -1,0 +1,1031 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Probe Viewer - 3D Point Cloud</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600&display=swap');
+        
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        :root {
+            --bg-dark: #0b1120;
+            --bg-panel: rgba(18, 18, 28, 0.92);
+            --bg-canvas: #111827;
+            --bg-canvas-solid: #111827;
+            --chart-bg: rgba(17, 24, 39, 0.92);
+            --grid-line: rgba(100, 120, 255, 0.03);
+            --border-color: rgba(100, 120, 255, 0.15);
+            --accent-primary: #6366f1;
+            --accent-secondary: #22d3ee;
+            --accent-tertiary: #f472b6;
+            --text-primary: #e4e4e7;
+            --text-secondary: #a1a1aa;
+            --text-muted: #71717a;
+            --view1-color: #4f6fa8;
+            --view2-color: #e3a124;
+        }
+        
+        body {
+            font-family: 'JetBrains Mono', monospace;
+            background: var(--bg-dark);
+            color: var(--text-primary);
+            overflow: hidden;
+            height: 100vh;
+            width: 100vw;
+        }
+        
+        #canvas-container {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 0;
+            background: var(--bg-canvas);
+        }
+        
+        body.day-mode {
+            --bg-dark: #ffffff;
+            --bg-panel: rgba(255, 255, 255, 0.94);
+            --bg-canvas: #ffffff;
+            --bg-canvas-solid: #ffffff;
+            --chart-bg: rgba(255, 255, 255, 0.92);
+            --grid-line: rgba(31, 41, 55, 0.06);
+            --border-color: rgba(55, 65, 81, 0.2);
+            --accent-primary: #1d4ed8;
+            --accent-secondary: #0891b2;
+            --accent-tertiary: #be185d;
+            --text-primary: #111827;
+            --text-secondary: #374151;
+            --text-muted: #6b7280;
+            --view1-color: #4f6fa8;
+            --view2-color: #e3a124;
+        }
+
+        body.day-mode .top-action-btn {
+            background: rgba(255, 255, 255, 0.94);
+            border-color: rgba(55, 65, 81, 0.25);
+            box-shadow: 0 6px 20px rgba(17, 24, 39, 0.12);
+        }
+
+        body.day-mode #error-canvas {
+            background: rgba(255, 255, 255, 0.92);
+            border-color: rgba(55, 65, 81, 0.18);
+        }
+
+        body.day-mode button {
+            background: rgba(17, 24, 39, 0.03);
+        }
+
+        #btn-theme-mode {
+            min-width: 44px;
+            width: 44px;
+            padding: 10px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .theme-icon {
+            width: 20px;
+            height: 20px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 18px;
+            line-height: 1;
+            font-family: 'Space Grotesk', sans-serif;
+            user-select: none;
+        }
+        
+        #controls {
+            position: fixed;
+            top: 20px;
+            left: 20px;
+            z-index: 100;
+            background: var(--bg-panel);
+            backdrop-filter: blur(20px);
+            border: 1px solid var(--border-color);
+            border-radius: 16px;
+            padding: 24px;
+            min-width: 320px;
+            max-height: calc(100vh - 40px);
+            overflow-y: auto;
+            box-shadow: 
+                0 4px 30px rgba(0, 0, 0, 0.4),
+                0 0 60px rgba(99, 102, 241, 0.05);
+            transition: transform 0.25s ease, opacity 0.25s ease;
+        }
+
+        #controls.collapsed {
+            transform: translateX(calc(-100% - 40px));
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        #top-actions {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            z-index: 130;
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+
+        .top-action-btn {
+            padding: 10px 14px;
+            min-width: 132px;
+            border-radius: 10px;
+            font-size: 11px;
+            letter-spacing: 0.2px;
+            background: rgba(18, 18, 28, 0.9);
+            backdrop-filter: blur(18px);
+            border-color: rgba(100, 120, 255, 0.22);
+            box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+        }
+
+        #error-panel {
+            position: fixed;
+            top: 76px;
+            right: 20px;
+            z-index: 120;
+            width: min(430px, calc(100vw - 40px));
+            background: var(--bg-panel);
+            backdrop-filter: blur(20px);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            box-shadow:
+                0 4px 30px rgba(0, 0, 0, 0.4),
+                0 0 60px rgba(99, 102, 241, 0.05);
+            padding: 12px 14px 10px 14px;
+        }
+
+        #error-panel.hidden {
+            display: none;
+        }
+
+        .error-panel-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            gap: 12px;
+            margin-bottom: 8px;
+        }
+
+        .error-panel-title {
+            font-family: 'Space Grotesk', sans-serif;
+            font-size: 13px;
+            letter-spacing: 0.3px;
+            color: var(--text-primary);
+        }
+
+        .error-panel-subtitle {
+            font-size: 10px;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        #error-canvas {
+            width: 100%;
+            height: 190px;
+            display: block;
+            border-radius: 8px;
+            background: var(--chart-bg);
+            border: 1px solid rgba(55, 65, 81, 0.22);
+        }
+
+        #layer-title-overlay {
+            position: fixed;
+            top: 18px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 125;
+            pointer-events: none;
+            max-width: min(58vw, 720px);
+            padding: 12px 22px 11px 22px;
+            border-radius: 999px;
+            border: 1px solid var(--border-color);
+            background:
+                linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.008)),
+                rgba(18, 18, 28, 0.64);
+            backdrop-filter: blur(20px);
+            box-shadow:
+                0 10px 30px rgba(0, 0, 0, 0.2),
+                0 0 50px rgba(99, 102, 241, 0.05);
+            text-align: center;
+        }
+
+        body.day-mode #layer-title-overlay {
+            background:
+                linear-gradient(180deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.2)),
+                rgba(255, 255, 255, 0.58);
+            box-shadow: 0 10px 28px rgba(17, 24, 39, 0.1);
+        }
+
+        #layer-title-text {
+            display: block;
+            font-family: 'Space Grotesk', sans-serif;
+            font-size: clamp(15px, 1.7vw, 22px);
+            font-weight: 600;
+            line-height: 1.1;
+            letter-spacing: 0.02em;
+            color: var(--accent-primary);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .error-values {
+            display: flex;
+            gap: 14px;
+            margin-top: 8px;
+            font-size: 13px;
+            color: var(--text-primary);
+        }
+
+        .error-values span {
+            white-space: nowrap;
+        }
+
+        .error-values strong {
+            color: var(--text-primary);
+            font-weight: 700;
+            margin-left: 4px;
+        }
+
+        #controls::-webkit-scrollbar {
+            width: 8px;
+        }
+
+        #controls::-webkit-scrollbar-track {
+            background: rgba(255, 255, 255, 0.03);
+            border-radius: 4px;
+        }
+
+        #controls::-webkit-scrollbar-thumb {
+            background: rgba(99, 102, 241, 0.28);
+            border-radius: 4px;
+        }
+
+        #controls::-webkit-scrollbar-thumb:hover {
+            background: rgba(99, 102, 241, 0.45);
+        }
+        
+        .panel-header {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 20px;
+            padding-bottom: 16px;
+            border-bottom: 1px solid var(--border-color);
+        }
+        
+        .panel-header h1 {
+            font-family: 'Space Grotesk', sans-serif;
+            font-size: 18px;
+            font-weight: 600;
+            background: linear-gradient(135deg, var(--accent-primary), var(--accent-secondary));
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+        
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: var(--accent-secondary);
+            box-shadow: 0 0 10px var(--accent-secondary);
+            animation: pulse 2s infinite;
+        }
+        
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+        
+        .control-section {
+            margin-bottom: 20px;
+        }
+        
+        .control-section:last-child {
+            margin-bottom: 0;
+        }
+        
+        .section-label {
+            font-size: 10px;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 1.5px;
+            color: var(--text-muted);
+            margin-bottom: 10px;
+        }
+        
+        .layer-select-wrapper {
+            position: relative;
+            margin-bottom: 12px;
+        }
+        
+        .layer-select-button {
+            width: 100%;
+            padding: 12px 16px;
+            font-family: 'Space Grotesk', sans-serif;
+            font-size: 14px;
+            font-weight: 600;
+            color: var(--accent-primary);
+            background: rgba(99, 102, 241, 0.1);
+            border: 1px solid rgba(99, 102, 241, 0.2);
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.2s;
+            appearance: none;
+            -webkit-appearance: none;
+            -moz-appearance: none;
+            text-align: left;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            
+            /* Custom dropdown arrow */
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%2322d3ee' d='M6 9L1 4h10z'/%3E%3C/svg%3E");
+            background-repeat: no-repeat;
+            background-position: right 12px center;
+            padding-right: 36px;
+        }
+        
+        .layer-select-button .layer-id {
+            flex: 1;
+            text-align: center;
+        }
+        
+        .layer-select-button:hover {
+            background: rgba(99, 102, 241, 0.15);
+            border-color: var(--accent-primary);
+        }
+        
+        .layer-select-button:focus {
+            outline: none;
+            background: rgba(99, 102, 241, 0.2);
+            border-color: var(--accent-primary);
+            box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.1);
+        }
+        
+        /* Custom dropdown menu */
+        .custom-dropdown {
+            position: relative;
+            width: 100%;
+        }
+        
+        .custom-dropdown-menu {
+            position: absolute;
+            top: 100%;
+            left: 0;
+            right: 0;
+            margin-top: 4px;
+            max-height: 320px; /* Limit to ~8 entries */
+            overflow-y: auto;
+            background: var(--bg-panel);
+            backdrop-filter: blur(20px);
+            border: 1px solid rgba(99, 102, 241, 0.2);
+            border-radius: 8px;
+            box-shadow: 
+                0 4px 20px rgba(0, 0, 0, 0.4),
+                0 0 30px rgba(99, 102, 241, 0.1);
+            z-index: 1000;
+            display: none;
+        }
+        
+        .custom-dropdown-menu.open {
+            display: block;
+        }
+        
+        .custom-dropdown-item {
+            padding: 12px 16px;
+            font-family: 'Space Grotesk', sans-serif;
+            font-size: 14px;
+            font-weight: 600;
+            color: var(--accent-primary);
+            background: rgba(99, 102, 241, 0.05);
+            border-bottom: 1px solid rgba(99, 102, 241, 0.1);
+            cursor: pointer;
+            transition: all 0.15s;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        
+        .custom-dropdown-item .layer-id {
+            flex: 1;
+            text-align: center;
+        }
+        
+        .custom-dropdown-item:last-child {
+            border-bottom: none;
+        }
+        
+        .custom-dropdown-item:hover {
+            background: rgba(99, 102, 241, 0.15);
+            border-color: var(--accent-primary);
+        }
+        
+        .custom-dropdown-item.selected {
+            background: rgba(99, 102, 241, 0.25);
+            color: var(--accent-primary);
+        }
+        
+        /* Custom scrollbar for dropdown */
+        .custom-dropdown-menu::-webkit-scrollbar {
+            width: 8px;
+        }
+        
+        .custom-dropdown-menu::-webkit-scrollbar-track {
+            background: rgba(255, 255, 255, 0.03);
+            border-radius: 4px;
+        }
+        
+        .custom-dropdown-menu::-webkit-scrollbar-thumb {
+            background: rgba(99, 102, 241, 0.3);
+            border-radius: 4px;
+        }
+        
+        .custom-dropdown-menu::-webkit-scrollbar-thumb:hover {
+            background: rgba(99, 102, 241, 0.5);
+        }
+        
+        .slider-container {
+            margin-bottom: 16px;
+        }
+        
+        input[type="range"] {
+            -webkit-appearance: none;
+            width: 100%;
+            height: 6px;
+            border-radius: 3px;
+            background: linear-gradient(90deg, var(--accent-primary), var(--accent-secondary));
+            outline: none;
+            opacity: 0.8;
+            transition: opacity 0.2s;
+        }
+        
+        input[type="range"]:hover {
+            opacity: 1;
+        }
+        
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: var(--text-primary);
+            cursor: pointer;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+            transition: transform 0.2s;
+        }
+        
+        input[type="range"]::-webkit-slider-thumb:hover {
+            transform: scale(1.15);
+        }
+        
+        input[type="range"]::-moz-range-thumb {
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: var(--text-primary);
+            cursor: pointer;
+            border: none;
+        }
+        
+        .button-row {
+            display: flex;
+            gap: 8px;
+        }
+        
+        button {
+            flex: 1;
+            padding: 10px 16px;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 12px;
+            font-weight: 500;
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            background: rgba(255, 255, 255, 0.03);
+            color: var(--text-primary);
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        
+        button:hover {
+            background: rgba(99, 102, 241, 0.15);
+            border-color: var(--accent-primary);
+        }
+        
+        button:active {
+            transform: scale(0.98);
+        }
+
+        button:disabled {
+            opacity: 0.45;
+            cursor: not-allowed;
+        }
+        
+        button.active {
+            background: rgba(99, 102, 241, 0.25);
+            border-color: var(--accent-primary);
+            color: var(--accent-primary);
+        }
+
+        button.danger {
+            background: rgba(239, 68, 68, 0.12);
+            border-color: rgba(239, 68, 68, 0.45);
+            color: #fecaca;
+        }
+
+        button.danger:hover {
+            background: rgba(239, 68, 68, 0.2);
+            border-color: rgba(248, 113, 113, 0.75);
+            color: #fee2e2;
+        }
+
+        .top-action-btn.danger {
+            background: rgba(124, 22, 22, 0.5);
+            border-color: rgba(239, 68, 68, 0.6);
+        }
+
+        .top-action-btn.danger:hover {
+            background: rgba(151, 28, 28, 0.6);
+            border-color: rgba(248, 113, 113, 0.85);
+        }
+        
+        .checkbox-group {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        
+        .checkbox-item {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        
+        .checkbox-item input[type="checkbox"] {
+            -webkit-appearance: none;
+            width: 18px;
+            height: 18px;
+            border: 2px solid var(--border-color);
+            border-radius: 4px;
+            cursor: pointer;
+            transition: all 0.2s;
+            position: relative;
+        }
+        
+        .checkbox-item input[type="checkbox"]:checked {
+            background: var(--accent-primary);
+            border-color: var(--accent-primary);
+        }
+        
+        .checkbox-item input[type="checkbox"]:checked::after {
+            content: '✓';
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 12px;
+            color: white;
+        }
+        
+        .checkbox-item.view1 input[type="checkbox"]:checked {
+            background: var(--view1-color);
+            border-color: var(--view1-color);
+        }
+        
+        .checkbox-item.view2 input[type="checkbox"]:checked {
+            background: var(--view2-color);
+            border-color: var(--view2-color);
+        }
+        
+        .checkbox-item.gt input[type="checkbox"]:checked,
+        .checkbox-item.stereo input[type="checkbox"]:checked,
+        .checkbox-item.mono input[type="checkbox"]:checked {
+            background: var(--accent-primary);
+            border-color: var(--accent-primary);
+        }
+        
+        .checkbox-item label {
+            font-size: 13px;
+            color: var(--text-secondary);
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .section-label-with-help {
+            display: flex;
+            width: 100%;
+            justify-content: space-between;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .help-tooltip {
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            border: 1px solid var(--border-color);
+            background: rgba(255, 255, 255, 0.03);
+            color: var(--text-secondary);
+            font-size: 12px;
+            line-height: 1;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            cursor: help;
+            user-select: none;
+            font-family: Arial, sans-serif;
+            font-weight: 600;
+            flex: 0 0 auto;
+        }
+
+        #help-tooltip-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            z-index: 2000;
+            max-width: min(340px, calc(100vw - 24px));
+            padding: 8px 10px;
+            border-radius: 8px;
+            background: var(--bg-panel);
+            border: 1px solid var(--border-color);
+            box-shadow: 0 10px 24px rgba(0, 0, 0, 0.25);
+            color: var(--text-primary);
+            font-size: 11px;
+            line-height: 1.35;
+            pointer-events: none;
+            opacity: 0;
+            transform: translate3d(0, 0, 0);
+            transition: opacity 0.12s ease;
+            white-space: normal;
+        }
+
+        #help-tooltip-overlay.visible {
+            opacity: 1;
+        }
+        
+        .color-indicator {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+        }
+        
+        .color-indicator.view1 {
+            background: var(--view1-color);
+            box-shadow: 0 0 8px var(--view1-color);
+        }
+        
+        .color-indicator.view2 {
+            background: var(--view2-color);
+            box-shadow: 0 0 8px var(--view2-color);
+        }
+        
+        .color-indicator.gt {
+            background: rgba(228, 228, 231, 0.35);
+            box-shadow: none;
+            border: 1px solid rgba(228, 228, 231, 0.45);
+        }
+        
+        .color-indicator.gt-view2 {
+            background: rgba(228, 228, 231, 0.2);
+            box-shadow: none;
+            border: 1px dashed rgba(228, 228, 231, 0.45);
+        }
+
+        .color-indicator.stereo {
+            background: rgba(228, 228, 231, 0.35);
+            box-shadow: none;
+            border: 1px solid rgba(228, 228, 231, 0.45);
+            border-radius: 3px;
+        }
+
+        .color-indicator.mono {
+            background: rgba(228, 228, 231, 0.25);
+            box-shadow: none;
+            border: 1px dashed rgba(228, 228, 231, 0.45);
+            border-radius: 3px;
+        }
+        
+        #info-panel {
+            position: fixed;
+            bottom: 20px;
+            left: 20px;
+            z-index: 100;
+            background: var(--bg-panel);
+            backdrop-filter: blur(20px);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 16px 20px;
+            font-size: 11px;
+            color: var(--text-muted);
+        }
+        
+        #info-panel .info-row {
+            display: flex;
+            gap: 20px;
+        }
+        
+        #info-panel .info-item {
+            display: flex;
+            gap: 6px;
+        }
+        
+        #info-panel .info-label {
+            color: var(--text-secondary);
+        }
+        
+        #info-panel .info-value {
+            color: var(--accent-secondary);
+            font-weight: 500;
+        }
+        
+        #loading-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: var(--bg-dark);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 1000;
+            transition: opacity 0.5s;
+        }
+        
+        #loading-overlay.hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+        
+        .loader {
+            width: 60px;
+            height: 60px;
+            border: 3px solid var(--border-color);
+            border-top-color: var(--accent-primary);
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin-bottom: 20px;
+        }
+        
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+        
+        #loading-text {
+            font-size: 14px;
+            color: var(--text-secondary);
+        }
+        
+        /* Keyboard hints */
+        .keyboard-hints {
+            margin-top: 16px;
+            padding-top: 16px;
+            border-top: 1px solid var(--border-color);
+            font-size: 10px;
+            color: var(--text-muted);
+        }
+        
+        .keyboard-hints kbd {
+            display: inline-block;
+            padding: 2px 6px;
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid var(--border-color);
+            border-radius: 4px;
+            font-family: inherit;
+            margin: 0 2px;
+        }
+    </style>
+</head>
+<body>
+    <div id="loading-overlay">
+        <div class="loader"></div>
+        <div id="loading-text">Connecting to server...</div>
+    </div>
+    
+    <div id="canvas-container"></div>
+    <div id="layer-title-overlay">
+        <span id="layer-title-text">Layer</span>
+    </div>
+
+    <div id="top-actions">
+        <button id="btn-theme-mode" class="top-action-btn" aria-label="Switch to day mode" title="Switch to day mode">
+            <span class="theme-icon" aria-hidden="true">☾</span>
+        </button>
+        <button id="btn-toggle-commands" class="top-action-btn">Hide Commands</button>
+        <button id="btn-quit-top" class="top-action-btn danger">Quit Viewer</button>
+    </div>
+
+    <div id="error-panel" class="hidden">
+        <div class="error-panel-header">
+            <div class="error-panel-title">Per-Sample Pointmap Error</div>
+        </div>
+        <canvas id="error-canvas" width="420" height="190"></canvas>
+        <div class="error-values">
+            <span style="color: var(--view1-color);">View 1:<strong id="error-view0-value">--</strong></span>
+            <span style="color: var(--view2-color);">View 2:<strong id="error-view1-value">--</strong></span>
+        </div>
+    </div>
+    
+    <div id="controls">
+        <div class="panel-header">
+            <div class="status-dot" id="status-dot"></div>
+            <h1>Probe Viewer</h1>
+        </div>
+        
+        <div class="control-section" id="batch-section" style="display: none;">
+            <div class="section-label">Instance</div>
+            <div class="layer-select-wrapper">
+                <div class="custom-dropdown">
+                    <button id="batch-select" class="layer-select-button">
+                        Instance 0
+                    </button>
+                    <div id="batch-dropdown-menu" class="custom-dropdown-menu">
+                        <!-- Populated dynamically -->
+                    </div>
+                </div>
+            </div>
+            <div class="button-row">
+                <button id="btn-batch-prev">← Prev</button>
+                <button id="btn-batch-next">Next →</button>
+            </div>
+        </div>
+
+        <div class="control-section">
+            <div class="section-label">Current Layer</div>
+            <div class="layer-select-wrapper">
+                <div class="custom-dropdown">
+                    <button id="layer-select" class="layer-select-button">
+                        Layer 0: --
+                    </button>
+                    <div id="layer-dropdown-menu" class="custom-dropdown-menu">
+                        <!-- Populated dynamically -->
+                    </div>
+                </div>
+            </div>
+            <div class="slider-container">
+                <input type="range" id="layer-slider" min="0" max="0" value="0">
+            </div>
+            <div class="button-row">
+                <button id="btn-prev">← Prev</button>
+                <button id="btn-play">▶ Play</button>
+                <button id="btn-next">Next →</button>
+            </div>
+        </div>
+        
+        <div class="control-section">
+            <div class="section-label">Predictions</div>
+            <div class="checkbox-group">
+                <div class="checkbox-item view1">
+                    <input type="checkbox" id="show-view1" checked>
+                    <label for="show-view1">
+                        <span class="color-indicator view1"></span>
+                        <span>View 1</span>
+                    </label>
+                </div>
+                <div class="checkbox-item view2">
+                    <input type="checkbox" id="show-view2" checked>
+                    <label for="show-view2">
+                        <span class="color-indicator view2"></span>
+                        <span>View 2</span>
+                    </label>
+                </div>
+                <div class="checkbox-item">
+                    <input type="checkbox" id="show-cameras" checked>
+                    <label for="show-cameras">
+                        Show Cameras
+                    </label>
+                </div>
+            </div>
+        </div>
+        
+        <div class="control-section" id="gt-toggle-section" style="display: none;">
+            <div class="section-label">Ground Truth</div>
+            <div class="checkbox-group">
+                <div class="checkbox-item gt gt-view1">
+                    <input type="checkbox" id="show-gt-view1" checked>
+                    <label for="show-gt-view1">
+                        <span class="color-indicator gt"></span>
+                        Ground Truth View 1
+                    </label>
+                </div>
+                <div class="checkbox-item gt gt-view2">
+                    <input type="checkbox" id="show-gt-view2" checked>
+                    <label for="show-gt-view2">
+                        <span class="color-indicator gt gt-view2"></span>
+                        Ground Truth View 2
+                    </label>
+                </div>
+            </div>
+        </div>
+
+        <div class="control-section" id="corres-filter-section" style="display: none;">
+            <div class="section-label section-label-with-help">
+                Point Selection
+                <span
+                    class="help-tooltip"
+                    tabindex="0"
+                    aria-label="Point Selection help"
+                    title="Point Selection help"
+                    data-tooltip="Stereo points are visible in both views. Monocular points are only visible in one view."
+                >?</span>
+            </div>
+            <div class="checkbox-group">
+                <div class="checkbox-item stereo">
+                    <input type="checkbox" id="show-stereo-points" checked>
+                    <label for="show-stereo-points">
+                        <span class="color-indicator stereo"></span>
+                        Stereo Points
+                    </label>
+                </div>
+                <div class="checkbox-item mono">
+                    <input type="checkbox" id="show-monocular-points" checked>
+                    <label for="show-monocular-points">
+                        <span class="color-indicator mono"></span>
+                        Monocular Points
+                    </label>
+                </div>
+            </div>
+        </div>
+
+        <div class="control-section" id="alignment-section" style="display: none;">
+            <div class="section-label section-label-with-help">
+                Alignment
+                <span
+                    class="help-tooltip"
+                    tabindex="0"
+                    aria-label="Procrustes alignment help"
+                    title="Procrustes alignment help"
+                    data-tooltip="Applies a best-fit rigid transform to align the predicted pointmaps to the ground-truth."
+                >?</span>
+            </div>
+            <div class="checkbox-group">
+                <div class="checkbox-item">
+                    <input type="checkbox" id="align-procrustes">
+                    <label for="align-procrustes">
+                        Procrustes Align
+                    </label>
+                </div>
+            </div>
+        </div>
+        
+        <div class="control-section">
+            <div class="section-label">Point Size</div>
+            <div class="slider-container">
+                <input type="range" id="point-size-slider" min="0.5" max="10" step="0.5" value="2">
+            </div>
+        </div>
+
+        <div class="keyboard-hints">
+            <kbd>←</kbd> <kbd>→</kbd> Navigate layers &nbsp;|&nbsp; <kbd>Space</kbd> Play/Pause
+        </div>
+    </div>
+    
+    <div id="info-panel">
+        <div class="info-row">
+            <div class="info-item">
+                <span class="info-label">Points:</span>
+                <span class="info-value" id="info-points">--</span>
+            </div>
+            <div class="info-item">
+                <span class="info-label">Resolution:</span>
+                <span class="info-value" id="info-resolution">--</span>
+            </div>
+            <div class="info-item">
+                <span class="info-label">Layers:</span>
+                <span class="info-value" id="info-layers">--</span>
+            </div>
+        </div>
+    </div>
+
+    <div id="help-tooltip-overlay" role="tooltip" aria-hidden="true"></div>
+    
+    <!-- Three.js from CDN -->
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+    <script type="module" src="/static/pointmap_viewer.js"></script>
+</body>
+</html>

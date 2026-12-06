@@ -1,18 +1,25 @@
+defaults:
+  - optimizer: four_epoch
+  - backbone: dust3r
+  - dataset: habitat_pointmap
+  - probe: pointmap_mlp
+  - loss: pointmap_loss
+  - _self_
+
 system:
   random_seed: 8
   num_gpus: 1
-  port: 12355
   num_workers: 8
+precision:
+  bf16: true
 wandb:
-  entity: null # wandb account name / organization name [fixme]
-  project: und3rstand # wandb project name
-  mode: online # set wandb logging to online, offline or dryrun
-note: ""
-batch_size: 8
-output_dir: null
-defaults:
-  - optimizer: ten_epoch
-  - backbone: mast3r
-  - dataset: habitat_pointmap
-  - probe: pointmap_mlp
-  - _self_
+  entity: null # set to your wandb user or team name
+  project: und3rstand
+  mode: online # online, offline or disabled; null skips wandb entirely
+  notes: ""
+val:
+  every_n_epochs: 1
+  n_val_per_epoch: 0 # extra validation runs within each epoch
+note: "" # suffix appended to the experiment name
+batch_size: 8 # per GPU
+output_dir: null # defaults to pointmap_exps/ in the repository root

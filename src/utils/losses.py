@@ -1,58 +1,92 @@
-"""Loss functions for pointmap prediction training."""
+"""Confidence-weighted pointmap loss used to train the probes."""
+
+from __future__ import annotations
 
 import sys
 import torch
 import torch.nn as nn
 
-from typing import Dict, Any
+from copy import deepcopy
+from typing import Dict, Any, Sequence
 
 sys.path.append(str("thirdp/mast3r"))
 sys.path.append(str("thirdp/mast3r/dust3r"))
 
-from thirdp.mast3r.dust3r.dust3r.losses import L21, ConfLoss, Regr3D
+from src.utils.normalization import pointmap_alignment
+from thirdp.mast3r.dust3r.dust3r.losses import L21
 
 
 class PointmapLoss(nn.Module):
-    """Confidence-weighted regression loss for pointmap prediction.
+    """Confidence-weighted n-view pointmap loss.
 
-    Wraps DUSt3R's ConfLoss with Regr3D criterion for training pointmap probes.
-    The loss weights per-pixel regression errors by learned confidence scores.
+    All views are compared in the reference frame of view 0.
+    The normalization is fitted jointly on all views at once.
     """
 
     def __init__(self, alpha: float = 0.2, norm_mode: str = "avg_dis") -> None:
-        """Initialize the pointmap loss.
+        """Initialize the n-view pointmap loss.
 
         Args:
-            alpha: Confidence loss weight controlling the confidence regularization.
-            norm_mode: Normalization mode for 3D point regression ("avg_dis" or "none").
+            alpha: Confidence regularization weight.
+            norm_mode: DUSt3R point normalization mode.
         """
         super().__init__()
-
-        self.criterion = ConfLoss(Regr3D(L21, norm_mode=norm_mode), alpha=alpha)
+        self.alpha = alpha
+        self.norm_mode = norm_mode
+        self.criterion = deepcopy(L21)
+        self.criterion.reduction = "none"
 
     def forward(
         self,
-        view1: Dict[str, Any],
-        view2: Dict[str, Any],
-        pred1: Dict[str, torch.Tensor],
-        pred2: Dict[str, torch.Tensor],
+        views: Sequence[Dict[str, Any]],
+        preds: Sequence[Dict[str, torch.Tensor]],
     ) -> torch.Tensor:
-        """Compute the pointmap loss for a pair of views.
+        """Compute the n-view pointmap loss.
 
         Args:
-            view1: Ground truth dictionary for view 1 (contains pts3d, valid_mask, etc.).
-            view2: Ground truth dictionary for view 2.
-            pred1: Predictions for view 1 (contains pts3d, conf).
-            pred2: Predictions for view 2 (contains pts3d, conf).
+            views: Per-view GT dictionaries. ``camera_pose`` is c2w and ``pts3d``
+                is in a shared world frame.
+            preds: Either a prediction dictionary with a "pointmaps" entry or a
+                per-view pointmap prediction sequence. Predicted ``pts3d`` values
+                are expected in the first-view frame.
 
         Returns:
-            Scalar loss tensor.
+            Scalar n-view pointmap loss.
         """
-        pred2_loss = {
-            "pts3d_in_other_view": pred2["pts3d"],
-            "conf": pred2["conf"],
-        }
+        views = list(views)
+        if isinstance(preds, dict) and "pointmaps" in preds:
+            preds = preds["pointmaps"]
+        preds = list(preds)
+        if len(views) != len(preds):
+            raise ValueError(
+                "Expected the same number of views and predictions, "
+                f"got {len(views)} and {len(preds)}"
+            )
+        if len(views) < 2:
+            raise ValueError(f"Expected at least 2 views, got {len(views)}")
 
-        loss, details = self.criterion(view1, view2, pred1, pred2_loss)
+        # Project GT to the first view and normalize preds and GT by average norm.
+        gt_pts_views, pred_pts_views, valid_masks = pointmap_alignment(
+            views,
+            preds,
+            self.norm_mode,
+        )
 
-        return loss
+        # Compute confidence-weighted loss.
+        pred_conf_views = [pred["conf"] for pred in preds]
+        total_loss = pred_pts_views[0].new_zeros(())
+        for gt_pts, pred_pts, pred_conf, valid_mask in zip(
+            gt_pts_views,
+            pred_pts_views,
+            pred_conf_views,
+            valid_masks,
+        ):
+            point_loss = self.criterion(pred_pts[valid_mask], gt_pts[valid_mask])
+            if point_loss.numel() == 0:
+                continue
+
+            conf = pred_conf[valid_mask]
+            conf_loss = point_loss * conf - self.alpha * torch.log(conf)
+            total_loss = total_loss + conf_loss.mean()
+
+        return total_loss

@@ -1,0 +1,8 @@
+_target_: src.datasets.gso.gso_builder
+ROOT: data/gso
+resolution: 512
+num_views: 2
+fold_idx: 0
+seed: 777
+dataset_size: full
+

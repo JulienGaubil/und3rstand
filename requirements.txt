@@ -5,3 +5,25 @@ jaxtyping==0.3.4
 loguru==0.7.3
 hydra-core==1.3.2
 wandb==0.23.1
+
+# Calibrated CKA.
+calibrated-similarity==0.1.1
+
+# Interactive viewers.
+fastapi>=0.104.0
+uvicorn[standard]>=0.24.0
+
+# Depth Anything 3.
+moviepy<2
+pillow<12
+addict
+plyfile
+pycolmap
+evo
+
+# Backbone dependencies.
+-r thirdp/mast3r/dust3r/requirements.txt
+-r thirdp/mast3r/requirements.txt
+-r thirdp/vggt/requirements.txt
+-r thirdp/da3/requirements.txt
+-r thirdp/mvt/requirements.txt

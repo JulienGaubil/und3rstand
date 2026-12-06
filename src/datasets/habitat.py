@@ -1,4 +1,4 @@
-"""Habitat dataset for pointmap probing experiments."""
+"""Habitat (HM3D) dataset with 2 to 5 views per sample for pointmap probing."""
 
 import sys
 import numpy as np
@@ -13,13 +13,18 @@ from thirdp.mast3r.dust3r.dust3r.datasets.habitat import Habitat
 
 
 def habitat_builder(
-    split: Literal["train", "val", "test"], **kwargs: Any
+    split: Literal["train", "val", "test"], num_views: int = 2, **kwargs: Any
 ) -> "HabitatPointmap":
     """Build a HabitatPointmap dataset for the specified split.
 
+    The validation and test splits are the two halves of the DUSt3R Habitat
+    validation scenes.
+
     Args:
         split: Dataset split to load ("train", "val", or "test").
-        **kwargs: Additional arguments passed to HabitatPointmap (e.g., ROOT, resolution).
+        num_views: Number of views per sample, between 2 and 5.
+        **kwargs: Additional arguments passed to HabitatPointmap (e.g., ROOT,
+            resolution).
 
     Returns:
         HabitatPointmap dataset instance.
@@ -30,12 +35,24 @@ def habitat_builder(
     if split == "train":
         size = 100000
         aug_crop = 0
-        dataset = HabitatPointmap(split="train", size=size, aug_crop=aug_crop, **kwargs)
+        dataset = HabitatPointmap(
+            split="train",
+            size=size,
+            aug_crop=aug_crop,
+            num_views=num_views,
+            **kwargs,
+        )
 
     elif split in ["val", "test"]:
         size = 1000
         seed = 777
-        dataset = HabitatPointmap(split="val", size=size, seed=seed, **kwargs)
+        dataset = HabitatPointmap(
+            split="val",
+            size=size,
+            seed=seed,
+            num_views=num_views,
+            **kwargs,
+        )
         if split == "val":
             dataset.scenes = dataset.scenes[: len(dataset.scenes) // 2]
         elif split == "test":
@@ -48,7 +65,23 @@ def habitat_builder(
 
 
 class HabitatPointmap(Habitat):
-    """Habitat dataset variant for pointmap probing with improved error handling."""
+    """DUSt3R Habitat dataset returning 2 to 5 views per scene."""
+
+    def __init__(
+        self,
+        *args: Any,
+        num_views: int = 2,
+        **kwargs: Any,
+    ) -> None:
+        """Initialize the dataset.
+
+        Args:
+            *args: Positional arguments passed to DUSt3R's Habitat dataset.
+            num_views: Number of views per sample, between 2 and 5.
+            **kwargs: Keyword arguments passed to DUSt3R's Habitat dataset.
+        """
+        super().__init__(*args, **kwargs)
+        self.num_views = num_views
 
     def _get_views(
         self,
@@ -56,7 +89,10 @@ class HabitatPointmap(Habitat):
         resolution: int | tuple[int, int],
         rng: np.random.Generator,
     ) -> List[Dict[str, Any]]:
-        """Load two views from a scene with fallback for missing instances.
+        """Load views from a scene with fallback for missing instances.
+
+        View 0 is always the first frame of the scene and the other views are
+        sampled without replacement from the 4 remaining frames.
 
         Args:
             idx: Scene index.
@@ -64,52 +100,47 @@ class HabitatPointmap(Habitat):
             rng: Random number generator for view selection.
 
         Returns:
-            List of two view dictionaries containing image, depthmap, camera pose, etc.
+            List of view dictionaries containing image, depthmap, camera pose, etc.
         """
+        if self.num_views < 2:
+            raise ValueError(f"Expected num_views >= 2, got {self.num_views}")
+        if self.num_views > 5:
+            raise ValueError(
+                f"HabitatPointmap only supports up to 5 views, got {self.num_views}"
+            )
+
         scene = self.scenes[idx]
         data_path, key = osp.split(osp.join(self.ROOT, scene))
         views = []
-        two_random_views = [
-            0,
-            rng.choice(self.instances),
-        ]  # view 0 is connected with all other views
+        other_indices = rng.choice(
+            np.arange(1, 5),
+            size=self.num_views - 1,
+            replace=False,
+        )
+        view_indices = [0, *other_indices.tolist()]
 
-        for view_index in two_random_views:
-            # load the view (and use the next one if this one's broken)
+        for view_index in view_indices:
+            # Load the view, and use the next one if this one is broken.
             for ii in range(view_index, view_index + 5):
                 try:
                     image, depthmap, intrinsics, camera_pose = self._load_one_view(
                         data_path, key, ii % 5, resolution, rng
                     )
-                except Exception as e:
+                except Exception:
                     pass
-                    # print(f"Error loading {data_path} {key} {ii % 5}: {e}")
                 if np.isfinite(camera_pose).all():
                     break
 
-            views.append(
-                dict(
-                    img=image,
-                    depthmap=depthmap,
-                    camera_pose=camera_pose,  # cam2world
-                    camera_intrinsics=intrinsics,
-                    dataset="Habitat",
-                    label=osp.relpath(data_path, self.ROOT),
-                    instance=f"{key}_{view_index}",
-                )
+            view = dict(
+                img=image,
+                depthmap=depthmap,
+                camera_pose=camera_pose,  # cam2world
+                camera_intrinsics=intrinsics,
+                dataset="Habitat",
+                is_metric_scale=False,
+                is_synthetic=True,
+                label=osp.relpath(data_path, self.ROOT),
+                instance=f"{key}_{view_index}",
             )
+            views.append(view)
         return views
-
-
-if __name__ == "__main__":
-    from tqdm import tqdm
-    from torch.utils.data import DataLoader
-
-    dataset = habitat_builder(split="test", ROOT="data/habitat", resolution=512)
-    print(len(dataset))
-    view_1, view_2 = dataset[0]
-    print(view_1.keys())
-
-    dataloader = DataLoader(dataset, batch_size=16, shuffle=False)
-    for batch in tqdm(dataloader):
-        view1, view2 = batch

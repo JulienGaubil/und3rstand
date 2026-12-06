@@ -1,0 +1,4 @@
+_target_: src.datasets.blendedmvs.blendedmvs_builder
+ROOT: 'data/blendedMVS'
+resolution: 512
+num_views: 2
