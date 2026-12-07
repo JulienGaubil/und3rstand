@@ -1,0 +1,6 @@
+_target_: src.backbones.dust3r.DUSt3R
+checkpoint: naver/DUSt3R_ViTLarge_BaseDecoder_512_dpt
+skip_mlp_layers: False
+encoder_block_idxs: [23]
+decoder_block_idxs: [0,1,2,3,4,5,6,7,8,9,10,11]
+block_layers: ["self_attn", "cross_attn", "mlp"]

@@ -1,0 +1,7 @@
+_target_: src.datasets.dtc.dtc_builder
+ROOT: data/dtc
+resolution: 512
+num_views: 2
+fold_idx: 0
+seed: 777
+

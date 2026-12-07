@@ -1,176 +1,238 @@
-"""Metrics for evaluating pointmap predictions."""
+"""Pointmap metrics: AbsRel error, inlier ratio and multi-view consistency."""
 
 import sys
 import torch
 
-from typing import Any, Dict, Tuple
+from jaxtyping import Bool, Float
+from typing import Any, Dict, List, Sequence
 
 sys.path.append(str("thirdp/mast3r"))
 sys.path.append(str("thirdp/mast3r/dust3r"))
 
-from thirdp.mast3r.dust3r.dust3r.losses import L21, Regr3D_ScaleShiftInv
-from src.utils.geometry import procrustes_alignment
+from src.utils.geometry import (
+    symmetric_mutual_correspondence_masks_from_maps,
+    warp_field,
+    warp_pc_to_pixel,
+)
+from src.utils.normalization import per_view_procrustes_align, pointmap_alignment
+from src.utils.util import masked_mean
 
 
-class PointmapError(Regr3D_ScaleShiftInv):
-    """Scale-shift invariant pointmap error with optional Procrustes alignment.
+def pointmap_absrel_errors(
+    gt_pts_views: Sequence[Float[torch.Tensor, "batch height width xyz=3"]],
+    pred_pts_views: Sequence[Float[torch.Tensor, "batch height width xyz=3"]],
+    valid_masks: Sequence[Bool[torch.Tensor, "batch height width"]],
+    eps: float = 1e-8,
+) -> List[Float[torch.Tensor, "batch"]]:
+    """Compute the per-sample AbsRel pointmap error of each view.
 
-    Extends DUSt3R's Regr3D_ScaleShiftInv to optionally apply Procrustes alignment
-    before computing the error, which removes rigid transformation differences.
-
-    Attributes:
-        procrustes_align: Whether to apply Procrustes alignment before error computation.
-    """
-
-    def __init__(
-        self, criterion: type, procrustes_align: bool = False, **kwargs: Any
-    ) -> None:
-        """Initialize the pointmap error metric.
-
-        Args:
-            criterion: Loss criterion class (e.g., L21).
-            procrustes_align: Whether to align predictions to GT using Procrustes fitting.
-            **kwargs: Additional arguments passed to Regr3D_ScaleShiftInv.
-        """
-        super().__init__(criterion, **kwargs)
-
-        self.procrustes_align = procrustes_align
-
-    def get_all_pts3d(
-        self,
-        gt1: Dict[str, Any],
-        gt2: Dict[str, Any],
-        pred1: Dict[str, torch.Tensor],
-        pred2: Dict[str, torch.Tensor],
-    ) -> Tuple[
-        torch.Tensor,
-        torch.Tensor,
-        torch.Tensor,
-        torch.Tensor,
-        torch.Tensor,
-        torch.Tensor,
-        Dict,
-    ]:
-        """Get all 3D points with optional Procrustes alignment.
-
-        Args:
-            gt1: Ground truth for view 1.
-            gt2: Ground truth for view 2.
-            pred1: Predictions for view 1.
-            pred2: Predictions for view 2.
-
-        Returns:
-            Tuple of (gt_pts1, gt_pts2, pred_pts1, pred_pts2, mask1, mask2, monitoring).
-        """
-        gt_pts1, gt_pts2, pred_pts1, pred_pts2, mask1, mask2, monitoring = (
-            super().get_all_pts3d(gt1, gt2, pred1, pred2)
-        )
-        if self.procrustes_align:
-            # Use valid mask as weights in order not to take into account invalid points.
-            valid_mask1 = mask1
-            valid_mask2 = mask2
-            weights1 = valid_mask1.float()
-            weights2 = valid_mask2.float()
-
-            # Align predictions to GT with Procrustes fit.
-            B, H, W = gt_pts1.shape[:3]
-            pred_pts_aligned1, transform1 = procrustes_alignment(
-                pred_pts1.reshape(B, H * W, 3),
-                gt_pts1.reshape(B, H * W, 3),
-                weights=weights1.reshape(B, H * W),
-            )
-            pred_pts_aligned2, transform2 = procrustes_alignment(
-                pred_pts2.reshape(B, H * W, 3),
-                gt_pts2.reshape(B, H * W, 3),
-                weights=weights2.reshape(B, H * W),
-            )
-            pred_pts1 = pred_pts_aligned1.reshape(B, H, W, 3)
-            pred_pts2 = pred_pts_aligned2.reshape(B, H, W, 3)
-
-        return gt_pts1, gt_pts2, pred_pts1, pred_pts2, mask1, mask2, monitoring
-
-    def forward(
-        self,
-        view1: Dict[str, Any],
-        view2: Dict[str, Any],
-        pred1: Dict[str, torch.Tensor],
-        pred2: Dict[str, torch.Tensor],
-    ) -> Tuple[Any, Dict[str, Any]]:
-        """Compute the pointmap error for a pair of views.
-
-        Args:
-            view1: Ground truth dictionary for view 1.
-            view2: Ground truth dictionary for view 2.
-            pred1: Predictions for view 1.
-            pred2: Predictions for view 2.
-
-        Returns:
-            Tuple of (loss, details) where details contains per-view metrics.
-        """
-        pred2_loss = {
-            "pts3d_in_other_view": pred2["pts3d"],
-            "conf": pred2["conf"],
-        }
-
-        loss, details = super().forward(view1, view2, pred1, pred2_loss)
-
-        if self.procrustes_align:
-            details_procrustes = {}
-            for k in details:
-                details_procrustes[f"Procrustes_{k}"] = details[k]
-            details = details_procrustes
-
-        return loss, details
-
-
-def evaluate_pointmap(
-    view1: Dict[str, Any],
-    view2: Dict[str, Any],
-    pred1: Dict[str, torch.Tensor],
-    pred2: Dict[str, torch.Tensor],
-    procrustes_align: bool = False,
-) -> Dict[str, torch.Tensor]:
-    """Evaluate pointmap predictions against ground truth.
-
-    Computes scale-shift invariant error metrics, optionally with Procrustes alignment.
+    The AbsRel error of a pixel is ``||pred - gt|| / ||gt||``, averaged over the
+    valid pixels with a nonzero GT point.
 
     Args:
-        view1: Ground truth dictionary for view 1.
-        view2: Ground truth dictionary for view 2.
-        pred1: Predictions for view 1 (contains pts3d, conf).
-        pred2: Predictions for view 2 (contains pts3d, conf).
-        procrustes_align: Whether to also compute Procrustes-aligned metrics.
+        gt_pts_views: Per-view GT pointmaps.
+        pred_pts_views: Per-view predicted pointmaps, in the same frame and scale
+            as the GT.
+        valid_masks: Per-view valid pixels.
+        eps: Minimum GT point norm, to avoid dividing by zero.
 
     Returns:
-        Dictionary mapping metric names to per-sample error tensors.
+        Per-view per-sample errors on CPU, NaN for samples without valid pixels.
     """
-    criterion = PointmapError(L21, gt_scale=True, procrustes_align=False)
-    criterion = criterion.with_reduction(mode="none")
+    errors = []
+    for gt_pts, pred_pts, valid_mask in zip(gt_pts_views, pred_pts_views, valid_masks):
+        gt_norm = gt_pts.norm(dim=-1)  # (B, H, W)
+        rel_error = (pred_pts - gt_pts).norm(dim=-1) / gt_norm.clip(min=eps)
+        valid = valid_mask & (gt_norm > eps)
+        error = masked_mean(
+            rel_error,
+            valid,
+            dim=(1, 2),
+            keepdim=False,
+            ignore_nonfinite=True,
+            empty_value=float("nan"),
+        )
+        errors.append(error.cpu())
+    return errors
+
+
+def pointmap_absrel_inlier_ratios(
+    gt_pts_views: Sequence[Float[torch.Tensor, "batch height width xyz=3"]],
+    pred_pts_views: Sequence[Float[torch.Tensor, "batch height width xyz=3"]],
+    valid_masks: Sequence[Bool[torch.Tensor, "batch height width"]],
+    threshold: float = 0.03,
+    eps: float = 1e-8,
+) -> List[Float[torch.Tensor, "batch"]]:
+    """Compute the per-sample ratio of AbsRel inliers of each view.
+
+    Args:
+        gt_pts_views: Per-view GT pointmaps.
+        pred_pts_views: Per-view predicted pointmaps, in the same frame and scale
+            as the GT.
+        valid_masks: Per-view valid pixels.
+        threshold: AbsRel error below which a pixel is an inlier.
+        eps: Minimum GT point norm, to avoid dividing by zero.
+
+    Returns:
+        Per-view per-sample inlier ratios on CPU, NaN for samples without valid
+        pixels.
+    """
+    ratios = []
+    for gt_pts, pred_pts, valid_mask in zip(gt_pts_views, pred_pts_views, valid_masks):
+        gt_norm = gt_pts.norm(dim=-1)
+        rel_error = (pred_pts - gt_pts).norm(dim=-1) / gt_norm.clip(min=eps)
+        valid = valid_mask & (gt_norm > eps)
+        inliers = (rel_error < threshold).to(dtype=gt_pts.dtype)
+        ratio = masked_mean(
+            inliers,
+            valid,
+            dim=(1, 2),
+            keepdim=False,
+            ignore_nonfinite=True,
+            empty_value=float("nan"),
+        )
+        ratios.append(ratio.cpu())
+    return ratios
+
+
+def pointmap_multiview_errors(
+    views: Sequence[Dict[str, Any]],
+    preds: Sequence[Dict[str, torch.Tensor]],
+    tolerance_px: int = 5,
+) -> List[Float[torch.Tensor, "batch"]]:
+    """Compute multi-view consistency errors (e_mv) on co-visible pixels.
+
+    View 0 is paired with every other view, and GT geometry gives their mutual
+    pixel correspondences. e_mv is the AbsRel error of e_point, but the target
+    of each view is the other view's prediction warped to its pixel grid
+    instead of the GT, on co-visible pixels only.
+
+    For N-view inputs, view 0's result is the mean of its N-1 pairwise errors.
+
+    Args:
+        views: Per-view GT dictionaries with "pts3d" (B, H, W, 3) in a shared world
+            frame, "camera_pose" (B, 4, 4) c2w, "camera_intrinsics" (B, 3, 3) and
+            "valid_mask" (B, H, W).
+        preds: Per-view predictions, with "pts3d" (B, H, W, 3) in view 0's frame.
+        tolerance_px: Maximum round-trip pixel error for a mutual
+            correspondence.
+
+    Returns:
+        Per-view tensors of per-sample errors. Each non-reference view contains
+        its pairwise error with view 0, while view 0 contains the mean of its
+        pairwise errors with all other views.
+    """
+    reference_errors = []
+    other_errors = []
+    reference = views[0]
+
+    for view_idx in range(1, len(views)):
+        other = views[view_idx]
+
+        # Project GT points into the opposite camera to find mutual correspondences.
+        reference_to_other = warp_pc_to_pixel(
+            reference["pts3d"],
+            other["camera_pose"],
+            other["camera_intrinsics"],
+        )
+        other_to_reference = warp_pc_to_pixel(
+            other["pts3d"],
+            reference["camera_pose"],
+            reference["camera_intrinsics"],
+        )
+        reference_mask, other_mask = symmetric_mutual_correspondence_masks_from_maps(
+            view1_map=reference_to_other,
+            view2_map=other_to_reference,
+            valid_mask1=reference["valid_mask"],
+            valid_mask2=other["valid_mask"],
+            tolerance_px=tolerance_px,
+        )
+        reference_mask = reference_mask & reference["valid_mask"]
+        other_mask = other_mask & other["valid_mask"]
+
+        # Target: the other prediction warped to this view.
+        reference_pts = preds[0]["pts3d"]
+        other_pts = preds[view_idx]["pts3d"]
+        target_pts = [
+            warp_field(other_pts, reference_to_other, reference_mask),
+            warp_field(reference_pts, other_to_reference, other_mask),
+        ]
+
+        # Compute pointmap error without prior scale normalization.
+        reference_error, other_error = pointmap_absrel_errors(
+            target_pts, [reference_pts, other_pts], [reference_mask, other_mask]
+        )
+        reference_errors.append(reference_error)
+        other_errors.append(other_error)
+
+    reference_error = torch.stack(reference_errors).nanmean(dim=0)
+    return [reference_error, *other_errors]
+
+
+def evaluate_pointmap_batch(
+    views: Sequence[Dict[str, Any]],
+    preds: Sequence[Dict[str, torch.Tensor]],
+    procrustes_align: bool = False,
+    compute_multiview_error: bool = False,
+) -> Dict[str, List[Float[torch.Tensor, "batch"]]]:
+    """Evaluate pointmap predictions with global avg-distance alignment.
+
+    Args:
+        views: Per-view GT dictionaries with "pts3d" (B, H, W, 3) in a shared world
+            frame, "camera_pose" (B, 4, 4) c2w and "valid_mask" (B, H, W), plus
+            "camera_intrinsics" (B, 3, 3) for the multi-view error.
+        preds: Either a prediction dictionary with a "pointmaps" entry or a
+            per-view pointmap prediction sequence. Predicted "pts3d" (B, H, W, 3)
+            are expected in the first-view frame.
+        procrustes_align: Whether to compute metrics after per-view rigid
+            alignment.
+        compute_multiview_error: Whether to compute non-Procrustes multi-view
+            consistency using GT pixel correspondences.
+
+    Returns:
+        A mapping from metric names to per-view lists of per-sample metrics.
+    """
+    views = list(views)
+    if isinstance(preds, dict) and "pointmaps" in preds:
+        preds = preds["pointmaps"]
+    preds = list(preds)
+    if len(views) != len(preds):
+        raise ValueError(
+            "Expected the same number of views and predictions, "
+            f"got {len(views)} and {len(preds)}"
+        )
+    if len(views) < 2:
+        raise ValueError(f"Expected at least 2 views, got {len(views)}")
+
+    # Express GT in the first-view frame, then normalize GT and pred by mean distance.
+    gt_pts_views, pred_pts_views, valid_masks = pointmap_alignment(
+        views,
+        preds,
+    )
 
     # Compute metrics.
-    ((view1_loss, view1_mask), (view2_loss, view2_mask)), _ = criterion(
-        view1, view2, pred1, pred2
-    )
-    details = {
-        "Regr3D_ScaleShiftInv_pts3d_1": view1_loss.cpu(),
-        "Regr3D_ScaleShiftInv_pts3d_2": view2_loss.cpu(),
+    metrics = {
+        "pointmaps_abs_rel": pointmap_absrel_errors(
+            gt_pts_views,
+            pred_pts_views,
+            valid_masks,
+        ),
     }
 
-    # Compute Procrustes alignment metrics.
-    if procrustes_align:
-        criterion_procrustes = PointmapError(L21, gt_scale=True, procrustes_align=True)
-        criterion_procrustes = criterion_procrustes.with_reduction(mode="none")
+    if compute_multiview_error:
+        metrics["multiview_error"] = pointmap_multiview_errors(views, preds)
 
-        # Compute metrics after Procrustes alignment.
-        (
-            (view1_loss_procrustes, view1_mask_procrustes),
-            (view2_loss_procrustes, view2_mask_procrustes),
-        ), _ = criterion_procrustes(view1, view2, pred1, pred2)
-        details.update(
-            {
-                "Procrustes_Regr3D_ScaleShiftInv_pts3d_1": view1_loss_procrustes.cpu(),
-                "Procrustes_Regr3D_ScaleShiftInv_pts3d_2": view2_loss_procrustes.cpu(),
-            }
+    # Compute metrics after Procrustes alignment.
+    if procrustes_align:
+        pred_pts_views_proc = per_view_procrustes_align(
+            pred_pts_views,
+            gt_pts_views,
+            valid_masks,
+        )
+        metrics["Procrustes_pointmaps_abs_rel"] = pointmap_absrel_errors(
+            gt_pts_views,
+            pred_pts_views_proc,
+            valid_masks,
         )
 
-    return details
+    return metrics

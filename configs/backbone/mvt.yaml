@@ -1,0 +1,6 @@
+_target_: src.backbones.mvt.MVT
+checkpoint: null
+skip_mlp_layers: False
+encoder_block_idxs: [23]
+decoder_block_idxs: [0,1,2,3,4,5,6,7,8,9,10,11]
+block_layers: ["singleview_attn", "mlp_singleview_attn", "crossview_attn", "mlp_crossview_attn"]

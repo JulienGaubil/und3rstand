@@ -27,13 +27,13 @@ SOFTWARE.
 import torch
 
 from PIL import ImageFile
-from hydra.utils import instantiate
-from omegaconf import DictConfig
 from typing import Any, Literal
+from omegaconf import DictConfig
+from hydra.utils import instantiate
 from torch.utils.data import DataLoader
 from torch.utils.data.distributed import DistributedSampler
 
-# avoid open file error
+# Avoid errors when reading truncated image files.
 ImageFile.LOAD_TRUNCATED_IMAGES = True
 torch.multiprocessing.set_sharing_strategy("file_system")
 
@@ -65,18 +65,16 @@ def build_loader(
     dataset = instantiate(cfg, split=split, **kwargs)
 
     use_ddp = num_gpus > 1
-    sampler = DistributedSampler(dataset) if use_ddp else None
+    sampler = (
+        DistributedSampler(dataset, shuffle=(split == "train")) if use_ddp else None
+    )
     shuffle = (split == "train") and not use_ddp
-
     loader = DataLoader(
         dataset,
         batch_size,
         num_workers=n_workers,
-        drop_last=False,
-        pin_memory=True,
         shuffle=shuffle,
         sampler=sampler,
-        persistent_workers=True,
     )
 
     return loader

@@ -1,0 +1,4 @@
+_target_: src.utils.losses.PointmapLoss
+
+alpha: 0.2
+norm_mode: avg_dis
